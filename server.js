@@ -1,32 +1,29 @@
+// Servidor do BlocoVerse: entrega o jogo, faz o multiplayer (salas) e salva os dados. Sem dependências.
 const http=require('http'),fs=require('fs'),path=require('path');
-const PORT=process.env.PORT||3000,KEY=process.env.OWNER_KEY||'',FILE=process.env.DATA_FILE||path.join(__dirname,'data.json');
-const ADMIN=['mod','bans','config','codes'];
-let docs={};try{docs=JSON.parse(fs.readFileSync(FILE,'utf8'))}catch(e){}
-const clients=new Map();let t=null;
-const persist=()=>{if(!t)t=setTimeout(()=>{t=null;fs.writeFile(FILE,JSON.stringify(docs),()=>{})},500)};
-const send=(c,m)=>c.res.write('data: '+JSON.stringify(m)+'\n\n');
-const col=n=>Object.keys(docs).filter(k=>k.startsWith(n+'/')).map(k=>({id:k.slice(n.length+1),data:docs[k]}));
-const members=r=>[...clients].filter(([,c])=>c.rooms.has(r));
-function peers(r){const m=members(r),list=m.map(([id,c])=>({peer:id,presence:c.rooms.get(r)}));m.forEach(([,c])=>send(c,{k:'peers',room:r,peers:list}))}
-function op(b){const c=clients.get(b.p);if(!c)return{err:'offline'};const owner=!!KEY&&b.key===KEY;
- if(b.op==='owner')return{owner};
- if(b.op==='get')return{exists:b.path in docs,data:docs[b.path]};
- if(b.op==='set'||b.op==='delete'){const n=String(b.path).split('/')[0];if(ADMIN.includes(n)&&!owner)return{err:'só o dono'};
-  if(b.op==='set')docs[b.path]=b.data;else delete docs[b.path];persist();
-  clients.forEach(x=>{if(x.cols.has(n))send(x,{k:'col',col:n,docs:col(n)})});return{}}
- if(b.op==='sub'){c.cols.add(b.col);send(c,{k:'col',col:b.col,docs:col(b.col)});return{}}
- if(b.op==='join'||b.op==='presence'){c.rooms.set(b.room,b.data||{});peers(b.room);return{}}
- if(b.op==='leave'){c.rooms.delete(b.room);peers(b.room);return{}}
- if(b.op==='emit'){members(b.room).forEach(([,x])=>send(x,{k:'msg',room:b.room,topic:b.topic,data:b.data,peer:b.p}));return{}}
- return{err:'op'}}
-http.createServer((q,res)=>{const u=new URL(q.url,'http://x');
- if(u.pathname==='/stream'){const id=u.searchParams.get('p');res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','X-Accel-Buffering':'no'});
-  const c={res,cols:new Set(),rooms:new Map()};clients.set(id,c);send(c,{k:'hello'});
-  const hb=setInterval(()=>res.write(':\n\n'),20000);
-  q.on('close',()=>{clearInterval(hb);if(clients.get(id)!==c)return;clients.delete(id);c.rooms.forEach((_,r)=>peers(r))});return}
- if(u.pathname==='/op'&&q.method==='POST'){let s='';q.on('data',d=>{s+=d;if(s.length>1e6)q.destroy()});
-  q.on('end',()=>{let r;try{r=op(JSON.parse(s))}catch(e){r={err:'pedido inválido'}}res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(r))});return}
- const f={'/':'index.html','/index.html':'index.html','/shim.js':'shim.js'}[u.pathname];
- if(!f){res.writeHead(404);return res.end()}
- res.writeHead(200,{'Content-Type':(f.endsWith('js')?'text/javascript':'text/html')+'; charset=utf-8'});fs.createReadStream(path.join(__dirname,f)).pipe(res)
-}).listen(PORT,()=>console.log('BlocoVerse na porta '+PORT));
+const PORT=process.env.PORT||3000,DIR=process.env.DATA_DIR||__dirname,ARQ=path.join(DIR,'dados.json');
+let db=Object.create(null);try{Object.assign(db,JSON.parse(fs.readFileSync(ARQ,'utf8')))}catch(e){}
+let gravar=null;const salvar=()=>{if(gravar)return;gravar=setTimeout(()=>{gravar=null;try{fs.writeFileSync(ARQ+'.tmp',JSON.stringify(db));fs.renameSync(ARQ+'.tmp',ARQ)}catch(e){console.error('Falha ao salvar',e.message)}},500)};
+const salas=new Map(),ouvintes=new Set(),travas=new Map(),pend=new Set();
+const envia=(res,o)=>res.write('data: '+JSON.stringify(o)+'\n\n');
+const sala=n=>{if(!salas.has(n))salas.set(n,new Map());return salas.get(n)};
+const lista=s=>[...s].map(([peer,p])=>({peer,presence:p.presence}));
+function avisaPeers(n){if(pend.has(n))return;pend.add(n);setTimeout(()=>{pend.delete(n);const s=salas.get(n);if(!s)return;const l=lista(s);s.forEach(p=>envia(p.res,{peers:l}));if(!s.size)salas.delete(n)},60)}
+const colecao=c=>Object.keys(db).filter(k=>k.startsWith(c+'/')&&k.indexOf('/',c.length+1)<0).map(k=>({id:k.slice(c.length+1),data:db[k]}));
+function mudou(k){const c=k.slice(0,k.lastIndexOf('/'));let docs;ouvintes.forEach(o=>{if(o.cols.has(c))envia(o.res,{c,docs:docs||(docs=colecao(c))})})}
+const sse=res=>{res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(':ok\n\n')};
+setInterval(()=>{salas.forEach(s=>s.forEach(p=>p.res.write(':\n\n')));ouvintes.forEach(o=>o.res.write(':\n\n'))},20000);
+http.createServer((req,res)=>{const u=new URL(req.url,'http://x'),q=u.searchParams;
+if(u.pathname==='/sala'){const n=String(q.get('n')).slice(0,60),id=String(q.get('p')).slice(0,40),s=sala(n);sse(res);const eu={res,presence:{}};s.set(id,eu);avisaPeers(n);req.on('close',()=>{if(s.get(id)===eu){s.delete(id);avisaPeers(n)}});return}
+if(u.pathname==='/db'){sse(res);const o={res,cols:new Set(String(q.get('c')||'').split(',').filter(Boolean))};ouvintes.add(o);o.cols.forEach(c=>envia(res,{c,docs:colecao(c)}));req.on('close',()=>ouvintes.delete(o));return}
+if(req.method==='POST'&&u.pathname==='/api'){let b='';req.on('data',d=>{b+=d;if(b.length>400000)req.destroy()});req.on('end',()=>{let m,r={ok:true};try{m=JSON.parse(b)}catch(e){res.writeHead(400);return res.end()}
+const k=String(m.path||''),ruim=k&&!/^[^/]+\/.+/.test(k);
+if(ruim){res.writeHead(400);return res.end()}
+if(m.op==='get')r={exists:k in db,data:db[k]||null};
+else if(m.op==='set'){db[k]=m.data;salvar();mudou(k)}
+else if(m.op==='del'){delete db[k];salvar();mudou(k)}
+else if(m.op==='lock'){const t=travas.get(k),agora=Date.now();if(t&&t.fim>agora&&t.holder!==m.holder)r={acquired:false};else{travas.set(k,{holder:m.holder,fim:agora+(m.ttl||4000)});r={acquired:true}}}
+else{const s=salas.get(m.room),eu=s&&s.get(m.peer);if(!eu)r={ok:false};else if(m.op==='presence'){Object.assign(eu.presence,m.data);avisaPeers(m.room)}else if(m.op==='emit')s.forEach((p,id)=>{if(id!==m.peer)envia(p.res,{type:m.type,data:m.data,peer:m.peer})})}
+res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(r))});return}
+const arq={'/':'index.html','/index.html':'index.html','/shim.js':'shim.js'}[u.pathname];if(!arq){res.writeHead(404);return res.end('Não encontrado')}
+res.writeHead(200,{'Content-Type':(arq.endsWith('.js')?'text/javascript':'text/html')+'; charset=utf-8','Cache-Control':'no-cache'});fs.createReadStream(path.join(__dirname,arq)).pipe(res)
+}).listen(PORT,()=>console.log('BlocoVerse no ar na porta '+PORT));
