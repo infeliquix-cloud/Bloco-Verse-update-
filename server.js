@@ -2,7 +2,15 @@
 const http=require('http'),fs=require('fs'),path=require('path');
 const PORT=process.env.PORT||3000,DIR=process.env.DATA_DIR||__dirname,ARQ=path.join(DIR,'dados.json');
 let db=Object.create(null);try{Object.assign(db,JSON.parse(fs.readFileSync(ARQ,'utf8')))}catch(e){}
-let gravar=null;const salvar=()=>{if(gravar)return;gravar=setTimeout(()=>{gravar=null;try{fs.writeFileSync(ARQ+'.tmp',JSON.stringify(db));fs.renameSync(ARQ+'.tmp',ARQ)}catch(e){console.error('Falha ao salvar',e.message)}},500)};
+// Cópia permanente na nuvem (Upstash Redis): o disco do Render gratuito é apagado a cada reinício
+const NURL=process.env.UPSTASH_REDIS_REST_URL,NTOK=process.env.UPSTASH_REDIS_REST_TOKEN,zlib=require('zlib');
+let nuvemOk=false,sujo=false;
+const redis=async c=>{const r=await fetch(NURL,{method:'POST',headers:{Authorization:'Bearer '+NTOK},body:JSON.stringify(c),signal:AbortSignal.timeout(15000)});const j=await r.json();if(!r.ok||j.error)throw new Error(j.error||r.status);return j.result};
+async function carregaNuvem(){const v=await redis(['GET','blocoverse']);if(v){const remoto=JSON.parse(zlib.gunzipSync(Buffer.from(v,'base64')));Object.keys(db).forEach(k=>delete db[k]);Object.assign(db,remoto)}nuvemOk=true;console.log('Nuvem ligada: '+Object.keys(db).length+' registros')}
+async function salvaNuvem(){if(!nuvemOk||!sujo)return;sujo=false;try{await redis(['SET','blocoverse',zlib.gzipSync(JSON.stringify(db)).toString('base64')])}catch(e){sujo=true;console.error('Falha ao salvar na nuvem:',e.message)}}
+setInterval(salvaNuvem,30000);
+['SIGTERM','SIGINT'].forEach(s=>process.on(s,async()=>{await salvaNuvem();process.exit(0)}));
+let gravar=null;const salvar=()=>{sujo=true;if(gravar)return;gravar=setTimeout(()=>{gravar=null;try{fs.writeFileSync(ARQ+'.tmp',JSON.stringify(db));fs.renameSync(ARQ+'.tmp',ARQ)}catch(e){console.error('Falha ao salvar',e.message)}},500)};
 const salas=new Map(),ouvintes=new Set(),travas=new Map(),pend=new Set();
 const envia=(res,o)=>res.write('data: '+JSON.stringify(o)+'\n\n');
 const sala=n=>{if(!salas.has(n))salas.set(n,new Map());return salas.get(n)};
@@ -12,7 +20,8 @@ const colecao=c=>Object.keys(db).filter(k=>k.startsWith(c+'/')&&k.indexOf('/',c.
 function mudou(k){const c=k.slice(0,k.lastIndexOf('/'));let docs;ouvintes.forEach(o=>{if(o.cols.has(c))envia(o.res,{c,docs:docs||(docs=colecao(c))})})}
 const sse=res=>{res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(':ok\n\n')};
 setInterval(()=>{salas.forEach(s=>s.forEach(p=>p.res.write(':\n\n')));ouvintes.forEach(o=>o.res.write(':\n\n'))},20000);
-http.createServer((req,res)=>{const u=new URL(req.url,'http://x'),q=u.searchParams;
+const servidor=http.createServer((req,res)=>{const u=new URL(req.url,'http://x'),q=u.searchParams;
+if(u.pathname==='/status'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({nuvem:nuvemOk}))}
 if(u.pathname==='/sala'){const n=String(q.get('n')).slice(0,60),id=String(q.get('p')).slice(0,40),s=sala(n);sse(res);const eu={res,presence:{}};s.set(id,eu);avisaPeers(n);req.on('close',()=>{if(s.get(id)===eu){s.delete(id);avisaPeers(n)}});return}
 if(u.pathname==='/db'){sse(res);const o={res,cols:new Set(String(q.get('c')||'').split(',').filter(Boolean))};ouvintes.add(o);o.cols.forEach(c=>envia(res,{c,docs:colecao(c)}));req.on('close',()=>ouvintes.delete(o));return}
 if(req.method==='POST'&&u.pathname==='/api'){let b='';req.on('data',d=>{b+=d;if(b.length>400000)req.destroy()});req.on('end',()=>{let m,r={ok:true};try{m=JSON.parse(b)}catch(e){res.writeHead(400);return res.end()}
@@ -26,4 +35,8 @@ else{const s=salas.get(m.room),eu=s&&s.get(m.peer);if(!eu)r={ok:false};else if(m
 res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(r))});return}
 const arq={'/':'index.html','/index.html':'index.html','/shim.js':'shim.js'}[u.pathname];if(!arq){res.writeHead(404);return res.end('Não encontrado')}
 res.writeHead(200,{'Content-Type':(arq.endsWith('.js')?'text/javascript':'text/html')+'; charset=utf-8','Cache-Control':'no-cache'});fs.createReadStream(path.join(__dirname,arq)).pipe(res)
-}).listen(PORT,()=>console.log('BlocoVerse no ar na porta '+PORT));
+});
+const no_ar=()=>servidor.listen(PORT,()=>console.log('BlocoVerse no ar na porta '+PORT));
+// só abre depois de ler a nuvem, para nunca gravar vazio por cima dos dados
+const tenta=()=>carregaNuvem().then(no_ar).catch(e=>{console.error('Nuvem indisponível, tentando de novo:',e.message);setTimeout(tenta,5000)});
+if(NURL&&NTOK)tenta();else{console.warn('SEM NUVEM: os dados podem ser apagados quando o Render reiniciar');no_ar()}

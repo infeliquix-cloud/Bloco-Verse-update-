@@ -292,7 +292,8 @@ const BADGE='<img src="'+BURL+'" alt="verificado" style="width:16px;height:16px;
 const nz=s=>String(s||'').replace(/\s/g,'').toLowerCase(),nmAdm=()=>nz(D.cur)===nz(ADM),isAdm=()=>nmAdm()&&OWNER;
 const vset=()=>{const s=new Set([ADM]);Object.keys(D.users).forEach(n=>{if(D.users[n].ver)s.add(n)});Object.keys(MOD).forEach(k=>{if(MOD[k].verified&&FR.pl[k])s.add(FR.pl[k].name)});return s};
 function addB(h){vset().forEach(n=>{const e=esc(n);h=h.split('>'+e+'<').join('>'+e+BADGE+'<').split('>'+e+':<').join('>'+e+BADGE+':<').split('. '+e+'<').join('. '+e+BADGE+'<')});return h}
-const act=o=>!!(o&&o.ban&&(!o.until||o.until>Date.now()));function mine(){if(!UID)return;const m=MOD[UID]||{};BANNED=act(m);const u=D.cur&&U();if(u&&m.items)m.items.forEach(id=>{if(item(id)&&!u.inv.includes(id)){u.inv.push(id);note('🎁 Você recebeu: '+item(id).n);save()}});if(u&&(m.bux||0)!==(u.gr||0)){const d=(m.bux||0)-(u.gr||0);u.gr=m.bux||0;u.bux=Math.max(0,u.bux+d);note((d>0?'💎 Você recebeu '+d+' diamantes do administrador!':'💎 O administrador ajustou seus diamantes ('+d+').'));save()}}
+const act=o=>!!(o&&o.ban&&(!o.until||o.until>Date.now()));function mine(){if(!UID)return;const m=MOD[UID]||{};const semReg=!MOD[UID];BANNED=act(m);const u=D.cur&&U();if(u&&m.items)m.items.forEach(id=>{if(item(id)&&!u.inv.includes(id)){u.inv.push(id);note('🎁 Você recebeu: '+item(id).n);save()}});if(u&&!semReg&&(m.bux||0)>0&&m.bux<(u.gr||0)&&!((m.tirou||0)>(u.grT||0))){u.gr=0;save()}
+if(u&&!semReg&&(m.bux||0)!==(u.gr||0)&&((m.bux||0)>(u.gr||0)||(m.tirou||0)>(u.grT||0))){const d=(m.bux||0)-(u.gr||0);u.gr=m.bux||0;if(d<0)u.grT=m.tirou;u.bux=Math.max(0,u.bux+d);note((d>0?'💎 Você recebeu '+d+' diamantes do administrador!':'💎 O administrador ajustou seus diamantes ('+d+').'));save()}}
 (async()=>{try{const us=await claude.use('user');OWNER=true;let t=0;const w=setInterval(()=>{if(DB&&UID){clearInterval(w);DB.collection('mod').onSnapshot(s=>{MOD={};s.docs.forEach(d=>MOD[d.id]=d.data());mine();if(!play)draw()})}else if(++t>60)clearInterval(w)},500);if(!play)draw()}catch(e){}})();
 const _d4=draw;
 draw=function(){const i=TABS.findIndex(t=>t[0]==='adm');if(nmAdm()&&i<0)TABS.push(['adm','👑 Admin']);if(!nmAdm()&&i>=0)TABS.splice(i,1);if(D.cur)mine();
@@ -301,12 +302,12 @@ _d4();if(D.cur&&(vset().has(D.cur)||nmAdm()))$('hd').innerHTML=esc(D.cur)+BADGE+
 const _r4=reg;reg=function(){_r4()};
 ['chat','fr','rk'].forEach(k=>{const o=V[k];V[k]=()=>addB(o())});
 function adm(k,a,v){if(!isAdm()||!DB)return;const m=MOD[k]||{},n=parseInt(v)||0;if(a==='bux'&&!n)return alert('Digite a quantidade de diamantes.');if(a==='ban'&&!m.ban&&!confirm('Banir este jogador?'))return;
-const p=a==='bux'?{bux:(m.bux||0)+n}:a==='ver'?{verified:!m.verified}:{ban:!m.ban};DB.doc('mod/'+k).set(Object.assign({},m,p)).catch(()=>alert('Falha ao salvar a ação.'))}
+const p=a==='bux'?{bux:(m.bux||0)+n,tirou:n<0?Date.now():m.tirou||0}:a==='ver'?{verified:!m.verified}:{ban:!m.ban};DB.doc('mod/'+k).set(Object.assign({},m,p)).catch(()=>alert('Falha ao salvar a ação.'))}
 function fadm(a){if(!isAdm())return;const n=nz($('an').value),q=parseInt(($('aq')||{}).value)||0;if(!n)return alert('Digite o nome do jogador.');const mn=parseInt(($('bt')||{}).value)||0,UNT=mn?Date.now()+mn*6e4:0;if(a==='bux'&&!q)return alert('Digite a quantidade de diamantes.');
 const ln=Object.keys(D.users).find(x=>nz(x)===n),dk=DB&&UID&&Object.keys(FR.pl).find(k=>nz(FR.pl[k].name)===n);if(!ln&&!dk)return alert('Jogador não encontrado. Ele precisa ter criado conta e aberto a plataforma.');
 if(a==='ban'&&((ln&&ln===D.cur)||(dk&&dk===UID)))return alert('Você não pode banir a si mesmo.');if(a==='ban'&&!CONF){askC('Banir '+$('an').value+'?',()=>{CONF=1;fadm('ban');CONF=0});return}
 if(ln){const x=D.users[ln];if(a==='bux')x.bux=Math.max(0,x.bux+q);if(a==='ver')x.ver=true;if(a==='unver')x.ver=false;if(a==='ban'){x.ban=true;x.until=UNT}if(a==='unban')x.ban=false}
-if(dk&&!(a==='bux'&&ln)){const m=MOD[dk]||{},p=a==='bux'?{bux:(m.bux||0)+q}:a==='ver'?{verified:true}:a==='unver'?{verified:false}:a==='ban'?{ban:true,until:UNT}:{ban:false};DB.doc('mod/'+dk).set(Object.assign({},m,p)).catch(()=>alert('Falha ao salvar.'))}
+if(dk&&!(a==='bux'&&ln)){const m=MOD[dk]||{},p=a==='bux'?{bux:(m.bux||0)+q,tirou:q<0?Date.now():m.tirou||0}:a==='ver'?{verified:true}:a==='unver'?{verified:false}:a==='ban'?{ban:true,until:UNT}:{ban:false};DB.doc('mod/'+dk).set(Object.assign({},m,p)).catch(()=>alert('Falha ao salvar.'))}
 save();draw();alert('Feito!')}
 function ladm(n,a,v){if(!isAdm())return;const x=D.users[n],q=parseInt(v)||0;if(!x)return;if(a==='bux'){if(!q)return alert('Digite a quantidade de diamantes.');x.bux=Math.max(0,x.bux+q)}else if(a==='ver')x.ver=!x.ver;else{if(!x.ban&&!confirm('Banir esta conta?'))return;x.ban=!x.ban}save();draw()}
 V.adm=()=>{if(!nmAdm())return '<div class="card">Acesso negado.</div>';if(!OWNER)return '<div class="card"><h2>👑 Admin</h2><p>Para usar o painel, abra o link logado na sua conta Claude (a dona da página). Esta sessão não foi reconhecida como dona.</p></div>';
@@ -819,7 +820,7 @@ ts.forEach(t=>{if(t.parentElement.closest('option,textarea,datalist,button'))ret
 const rest=t.splitText(i+n.length),prox=rest.data?rest:rest.nextSibling||t.parentElement.nextSibling;if(prox&&prox.alt==='verificado')return;const x=document.createElement('span');x.innerHTML=BADGE;rest.parentNode.insertBefore(x.firstChild,rest)})})}
 const _dSelo=draw;draw=function(){_dSelo();selos()};draw();
 </script><script>
-setInterval(()=>{let e=$('net');if(!e){e=document.createElement('div');e.id='net';e.style.cssText='position:fixed;left:8px;bottom:0;margin-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:9999;font:12px system-ui;background:#000b;color:#fff;padding:4px 8px;border-radius:8px;pointer-events:none';document.body.appendChild(e)}e.textContent='Versão 01/01 · '+(DB?'🟢 Online':'🔴 Sem conexão com o servidor: '+(typeof claude==='undefined'?(location.protocol==='file:'?'abra pelo link do Render, não pelo arquivo':'o shim.js não carregou'):'o banco de dados não respondeu'))},1000);
+setInterval(()=>{let e=$('net');if(!e){e=document.createElement('div');e.id='net';e.style.cssText='position:fixed;left:8px;bottom:0;margin-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:9999;font:12px system-ui;background:#000b;color:#fff;padding:4px 8px;border-radius:8px;pointer-events:none';document.body.appendChild(e)}e.textContent='Versão 01/01.2 · '+(DB?'🟢 Online':'🔴 Sem conexão com o servidor: '+(typeof claude==='undefined'?(location.protocol==='file:'?'abra pelo link do Render, não pelo arquivo':'o shim.js não carregou'):'o banco de dados não respondeu'))},1000);
 const _dCampos=draw;draw=function(){const antes=[...$('v').querySelectorAll('input[id]')].map(e=>[e.id,e.value,e===document.activeElement,W&&W.s]),passo=W&&W.s;_dCampos();antes.forEach(([id,val,foco,p])=>{const e=$(id);if(e&&p===(W&&W.s)&&val){e.value=val;if(foco)e.focus()}})};
 </script><script>
 (()=>{
@@ -1690,13 +1691,14 @@ setTimeout(()=>{const c=V.cfg;V.cfg=()=>carta()+(c?c():'')},120);
 /* Guildas com cópia de segurança, carro de Ano Novo e calça de asas (grátis) */
 (()=>{
 /* 1) Se o servidor apagar os dados numa atualização, os aparelhos devolvem as guildas */
-const COLS=['guilds','gmem','greq','gxp','glog','gmsg'],CH='bv_guildas_copia';
+const COLS=['mod','guilds','gmem','greq','gxp','glog','gmsg'],CH='bv_guildas_copia';
 let copia={epoca:'',docs:{}};try{const v=JSON.parse(localStorage.getItem(CH));if(v&&v.docs)copia=v}catch(e){}
 const gravar=()=>{try{localStorage.setItem(CH,JSON.stringify(copia))}catch(e){}};
 const ini=setInterval(async()=>{if(!DB||!UID)return;clearInterval(ini);try{
 let m=await DB.doc('meta/base').get(),epoca=m.exists?m.data().id:'';
 const apagou=!epoca||epoca!==copia.epoca;
 if(apagou){for(const [p,d] of Object.entries(copia.docs)){const s=await DB.doc(p).get();if(!s.exists)await DB.doc(p).set(d)}}
+if(apagou&&D.cur&&U().ph){try{lastS='';await lgPut(U(),D.cur);syncAcct()}catch(e){}}
 if(!epoca){epoca=Date.now().toString(36)+Math.random().toString(36).slice(2,6);await DB.doc('meta/base').set({id:epoca})}
 copia.epoca=epoca;
 COLS.forEach(c=>DB.collection(c).onSnapshot(s=>{Object.keys(copia.docs).forEach(p=>{if(p.startsWith(c+'/'))delete copia.docs[p]});s.docs.slice(c==='gmsg'||c==='glog'?-60:0).forEach(d=>copia.docs[c+'/'+d.id]=d.data());gravar()}))
@@ -1726,5 +1728,9 @@ const cint=new THREE.Mesh(new THREE.BoxGeometry(.9,.18,.54),M('#0c0d10'));cint.p
 window.calcaAsas=()=>{const u=U();u.av.pn=u.av.pn?0:1;save();draw()};
 setTimeout(()=>{const v=V.avatar;V.avatar=()=>v()+'<div class="card"><h2>👖 Calça Asas</h2><button class="b '+(U().av.pn?'':'g')+'" onclick="calcaAsas()">'+(U().av.pn?'✅ Usando (tirar)':'Grátis: equipar')+'</button></div>'},200);
 })();
+</script>
+<script>
+/* avisa se o servidor está salvando de forma permanente */
+fetch('/status').then(r=>r.json()).then(j=>{setInterval(()=>{const e=$('net');if(e&&!e.textContent.includes('💾'))e.textContent+=j.nuvem?' · 💾 nuvem':' · 💾 sem nuvem'},1100)}).catch(()=>{});
 </script>
 </body></html>
