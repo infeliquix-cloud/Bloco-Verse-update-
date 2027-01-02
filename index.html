@@ -820,7 +820,7 @@ ts.forEach(t=>{if(t.parentElement.closest('option,textarea,datalist,button'))ret
 const rest=t.splitText(i+n.length),prox=rest.data?rest:rest.nextSibling||t.parentElement.nextSibling;if(prox&&prox.alt==='verificado')return;const x=document.createElement('span');x.innerHTML=BADGE;rest.parentNode.insertBefore(x.firstChild,rest)})})}
 const _dSelo=draw;draw=function(){_dSelo();selos()};draw();
 </script><script>
-setInterval(()=>{let e=$('net');if(!e){e=document.createElement('div');e.id='net';e.style.cssText='position:fixed;left:8px;bottom:0;margin-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:9999;font:12px system-ui;background:#000b;color:#fff;padding:4px 8px;border-radius:8px;pointer-events:none';document.body.appendChild(e)}e.textContent='Versão 01/01.2 · '+(DB?'🟢 Online':'🔴 Sem conexão com o servidor: '+(typeof claude==='undefined'?(location.protocol==='file:'?'abra pelo link do Render, não pelo arquivo':'o shim.js não carregou'):'o banco de dados não respondeu'))},1000);
+setInterval(()=>{let e=$('net');if(!e){e=document.createElement('div');e.id='net';e.style.cssText='position:fixed;left:8px;bottom:0;margin-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:9999;font:12px system-ui;background:#000b;color:#fff;padding:4px 8px;border-radius:8px;pointer-events:none';document.body.appendChild(e)}e.textContent='Versão 02/01 · '+(DB?'🟢 Online':'🔴 Sem conexão com o servidor: '+(typeof claude==='undefined'?(location.protocol==='file:'?'abra pelo link do Render, não pelo arquivo':'o shim.js não carregou'):'o banco de dados não respondeu'))},1000);
 const _dCampos=draw;draw=function(){const antes=[...$('v').querySelectorAll('input[id]')].map(e=>[e.id,e.value,e===document.activeElement,W&&W.s]),passo=W&&W.s;_dCampos();antes.forEach(([id,val,foco,p])=>{const e=$(id);if(e&&p===(W&&W.s)&&val){e.value=val;if(foco)e.focus()}})};
 </script><script>
 (()=>{
@@ -1690,19 +1690,25 @@ setTimeout(()=>{const c=V.cfg;V.cfg=()=>carta()+(c?c():'')},120);
 <script>
 /* Guildas com cópia de segurança, carro de Ano Novo e calça de asas (grátis) */
 (()=>{
-/* 1) Se o servidor apagar os dados numa atualização, os aparelhos devolvem as guildas */
-const COLS=['mod','guilds','gmem','greq','gxp','glog','gmsg'],CH='bv_guildas_copia';
+/* 1) Sem cadastro: cada aparelho guarda uma cópia e devolve ao servidor quando ele apaga os dados */
+const COLS=['mod','guilds','gmem','greq','gxp','glog','gmsg','players','rank','friends','reqs'],CH='bv_guildas_copia';
 let copia={epoca:'',docs:{}};try{const v=JSON.parse(localStorage.getItem(CH));if(v&&v.docs)copia=v}catch(e){}
 const gravar=()=>{try{localStorage.setItem(CH,JSON.stringify(copia))}catch(e){}};
-const ini=setInterval(async()=>{if(!DB||!UID)return;clearInterval(ini);try{
-let m=await DB.doc('meta/base').get(),epoca=m.exists?m.data().id:'';
-const apagou=!epoca||epoca!==copia.epoca;
-if(apagou){for(const [p,d] of Object.entries(copia.docs)){const s=await DB.doc(p).get();if(!s.exists)await DB.doc(p).set(d)}}
-if(apagou&&D.cur&&U().ph){try{lastS='';await lgPut(U(),D.cur);syncAcct()}catch(e){}}
+const idServidor=async()=>{const m=await DB.doc('meta/base').get();return m.exists?m.data().id:''};
+let ocupado=false,ouvindo=false;
+async function confere(){if(!DB||!UID||ocupado)return;ocupado=true;try{
+let epoca=await idServidor();
+if(!epoca||epoca!==copia.epoca){for(const [p,d] of Object.entries(copia.docs)){const s=await DB.doc(p).get();if(!s.exists)await DB.doc(p).set(d)}
 if(!epoca){epoca=Date.now().toString(36)+Math.random().toString(36).slice(2,6);await DB.doc('meta/base').set({id:epoca})}
-copia.epoca=epoca;
-COLS.forEach(c=>DB.collection(c).onSnapshot(s=>{Object.keys(copia.docs).forEach(p=>{if(p.startsWith(c+'/'))delete copia.docs[p]});s.docs.slice(c==='gmsg'||c==='glog'?-60:0).forEach(d=>copia.docs[c+'/'+d.id]=d.data());gravar()}))
-}catch(e){console.warn('cópia das guildas',e)}},1500);
+copia.epoca=epoca;gravar()}
+/* a própria conta (senha e progresso) volta se tiver sumido */
+if(D.cur&&U().ph){const s=await DB.doc('logins/'+nk(D.cur)).get();if(!s.exists){lastS='';await lgPut(U(),D.cur);syncAcct()}}
+if(!ouvindo){ouvindo=true;COLS.forEach(c=>DB.collection(c).onSnapshot(async s=>{const docs=s.docs.slice(c==='gmsg'||c==='glog'?-60:0).map(d=>[c+'/'+d.id,d.data()]);
+/* só atualiza a cópia se o servidor ainda for o mesmo: um servidor vazio não apaga nada */
+try{if(await idServidor()!==copia.epoca)return}catch(e){return}
+Object.keys(copia.docs).forEach(p=>{if(p.startsWith(c+'/'))delete copia.docs[p]});docs.forEach(([p,d])=>copia.docs[p]=d);gravar()}))}
+}catch(e){console.warn('cópia',e)}finally{ocupado=false}}
+setTimeout(confere,1500);setInterval(confere,10000);
 
 /* 2) carro de Ano Novo: só visual, grátis, vale para o carro que você usa */
 window.carNatal=(g,L)=>{if(!D.cur||!U().natalCar)return g;const M=c=>new THREE.MeshLambertMaterial({color:c}),Z=(ge,c,x,y,z)=>{const o=new THREE.Mesh(ge,M(c));o.position.set(x,y,z);g.add(o);return o},B=(w,h,d,c,x,y,z)=>Z(new THREE.BoxGeometry(w,h,d),c,x,y,z);
@@ -1731,6 +1737,6 @@ setTimeout(()=>{const v=V.avatar;V.avatar=()=>v()+'<div class="card"><h2>👖 Ca
 </script>
 <script>
 /* avisa se o servidor está salvando de forma permanente */
-fetch('/status').then(r=>r.json()).then(j=>{setInterval(()=>{const e=$('net');if(e&&!e.textContent.includes('💾'))e.textContent+=j.nuvem?' · 💾 nuvem':' · 💾 sem nuvem'},1100)}).catch(()=>{});
+fetch('/status').then(r=>r.json()).then(j=>{setInterval(()=>{const e=$('net');if(e&&!e.textContent.includes('💾'))e.textContent+=j.nuvem?' · 💾 nuvem':' · 💾 cópia nos celulares'},1100)}).catch(()=>{});
 </script>
 </body></html>
